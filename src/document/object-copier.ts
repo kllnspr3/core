@@ -93,19 +93,6 @@ export class ObjectCopier {
     // Clone the page dict (shallow)
     const cloned = srcPage.clone();
 
-    // Flatten inherited attributes
-    for (const key of INHERITABLE_PAGE_ATTRS) {
-      if (!cloned.has(key)) {
-        const inherited = this.getInheritedAttribute(srcPage, key);
-
-        if (inherited) {
-          // Deep copy the inherited value
-          const copied = this.copyObject(inherited);
-          cloned.set(key, copied);
-        }
-      }
-    }
-
     // Handle optional page-associated objects based on options
     if (!this.options.includeAnnotations) {
       cloned.delete("Annots");
@@ -128,6 +115,20 @@ export class ObjectCopier {
 
     // Deep copy all values in the cloned dict, remapping refs
     const copiedPage = this.copyDictValues(cloned);
+
+    // Flatten inherited attributes. This runs after copyDictValues: an inherited value is copied here, so its
+    // references are already remapped to the destination, and copying the page's values again would remap them a
+    // second time as if they were source references.
+    for (const key of INHERITABLE_PAGE_ATTRS) {
+      if (!copiedPage.has(key)) {
+        const inherited = this.getInheritedAttribute(srcPage, key);
+
+        if (inherited) {
+          // Deep copy the inherited value
+          copiedPage.set(key, this.copyObject(inherited));
+        }
+      }
+    }
 
     // Register in destination and return ref
     return this.dest.register(copiedPage);

@@ -10,6 +10,25 @@ import { describe, expect, it } from "vitest";
 
 import { ObjectCopier } from "./object-copier";
 
+/**
+ * A one-page PDF whose /Resources live on the /Pages parent, as some producers write them, with the font as an
+ * indirect object (the case where a reference must be remapped exactly once).
+ */
+async function pageWithInheritedResources(text: string): Promise<Uint8Array> {
+  const pdf = PDF.create();
+  const page = pdf.addPage();
+  page.drawText(text, { x: 50, y: 700, size: 24 });
+  const resources = page.dict.getDict("Resources")!;
+  const fonts = resources.getDict("Font")!;
+  for (const [name, font] of fonts) {
+    fonts.set(name.value, pdf.register(font));
+  }
+  const parent = pdf.getObject(page.dict.getRef("Parent")!) as PdfDict;
+  parent.set("Resources", resources);
+  page.dict.delete("Resources");
+  return pdf.save();
+}
+
 describe("ObjectCopier", () => {
   describe("copyPage", () => {
     it("copies a page from one document to another", async () => {
@@ -165,6 +184,34 @@ describe("ObjectCopier", () => {
       } else {
         expect(resources).toBeInstanceOf(PdfDict);
       }
+    });
+    it("flattens inherited Resources without remapping their references twice", async () => {
+      const source = await PDF.load(await pageWithInheritedResources("Inherited fonts"));
+      expect(source.getPage(0)!.dict.has("Resources")).toBe(false);
+
+      const dest = PDF.create();
+      const copier = new ObjectCopier(source, dest);
+      const copiedPage = dest.getObject(copier.copyPage(source.getPage(0)!.ref)) as PdfDict;
+
+      // Every font the copied page names is a font, not whatever object took its number in the destination
+      const resolve = (ref: PdfRef) => dest.getObject(ref);
+      const fonts = copiedPage.getDict("Resources", resolve)?.getDict("Font", resolve);
+      expect(fonts).toBeInstanceOf(PdfDict);
+      for (const [, value] of fonts!) {
+        const font = value instanceof PdfRef ? dest.getObject(value) : value;
+        expect(font).toBeInstanceOf(PdfDict);
+        expect((font as PdfDict).getName("Type")?.value).toBe("Font");
+      }
+    });
+
+    it("keeps the text of a page with inherited Resources through copyPagesFrom", async () => {
+      const source = await PDF.load(await pageWithInheritedResources("Inherited fonts"));
+
+      const dest = PDF.create();
+      await dest.copyPagesFrom(source, [0]);
+      const reloaded = await PDF.load(await dest.save());
+
+      expect(reloaded.getPage(0)!.extractText().text).toContain("Inherited fonts");
     });
   });
 
