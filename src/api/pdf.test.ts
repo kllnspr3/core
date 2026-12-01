@@ -1751,6 +1751,39 @@ describe("PDF", () => {
         expect(pdf.getTitle()).toBe("Modified Title");
         expect(pdf.getAuthor()).toBe("New Author");
       });
+
+      it("reads Info values stored as indirect objects", async () => {
+        // ISO 32000-1 allows any dictionary value to be an indirect reference; some producers write the Info
+        // dictionary's values that way (/CreationDate 5 0 R)
+        const built = PDF.create();
+        const info = built.getObject(built.context.info.trailer.getRef("Info")!) as PdfDict;
+        const values: Record<string, string> = {
+          Title: "Indirect Title",
+          Author: "Indirect Author",
+          Subject: "Indirect Subject",
+          Keywords: "indirect keywords",
+          Creator: "Indirect Creator",
+          Producer: "Indirect Producer",
+          CreationDate: "D:20260321084023Z",
+          ModDate: "D:20260322091500Z",
+        };
+        for (const [key, value] of Object.entries(values)) {
+          info.set(key, built.register(PdfString.fromString(value)));
+        }
+        info.set("Trapped", built.register(PdfName.of("True")));
+
+        const pdf = await PDF.load(await built.save());
+
+        expect(pdf.getTitle()).toBe("Indirect Title");
+        expect(pdf.getAuthor()).toBe("Indirect Author");
+        expect(pdf.getSubject()).toBe("Indirect Subject");
+        expect(pdf.getKeywords()).toEqual(["indirect", "keywords"]);
+        expect(pdf.getCreator()).toBe("Indirect Creator");
+        expect(pdf.getProducer()).toBe("Indirect Producer");
+        expect(pdf.getCreationDate()).toEqual(new Date("2026-03-21T08:40:23Z"));
+        expect(pdf.getModificationDate()).toEqual(new Date("2026-03-22T09:15:00Z"));
+        expect(pdf.getTrapped()).toBe("True");
+      });
     });
 
     describe("keywords edge cases", () => {
